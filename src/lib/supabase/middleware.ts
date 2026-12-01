@@ -1,5 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { formatAuthError, isNetworkOrConfigAuthError, logAuthError } from "@/lib/auth/errors";
+import { getSupabaseConfig } from "./env";
 
 const PUBLIC_PREFIXES = ["/login", "/signup", "/auth"];
 
@@ -13,15 +15,14 @@ const PUBLIC_PREFIXES = ["/login", "/signup", "/auth"];
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const config = getSupabaseConfig();
 
   // If Supabase isn't configured yet (e.g. a CI build), skip auth gracefully.
-  if (!url || !anonKey) {
+  if (!config) {
     return supabaseResponse;
   }
 
-  const supabase = createServerClient(url, anonKey, {
+  const supabase = createServerClient(config.url, config.anonKey, {
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -38,13 +39,33 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  let user = null;
+  let upstreamError: unknown = null;
+
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    user = data.user;
+    if (error && isNetworkOrConfigAuthError(error)) {
+      upstreamError = error;
+    }
+  } catch (err) {
+    upstreamError = err;
+  }
 
   const path = request.nextUrl.pathname;
   const isPublic =
     path === "/" || PUBLIC_PREFIXES.some((p) => path.startsWith(p));
+
+  if (upstreamError) {
+    logAuthError("middleware.getUser", upstreamError);
+    if (!isPublic) {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = "/login";
+      redirectUrl.searchParams.set("error", formatAuthError(upstreamError));
+      return NextResponse.redirect(redirectUrl);
+    }
+    return supabaseResponse;
+  }
 
   // Not signed in and trying to reach a protected page -> send to login.
   if (!user && !isPublic) {
@@ -53,8 +74,11 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
-  // Signed in but on an auth page -> send to the dashboard.
-  if (user && (path.startsWith("/login") || path.startsWith("/signup"))) {
+  // Signed in on an auth page -> send to the dashboard, unless we arrived on
+  // /login with an explicit error (e.g. missing profile) to avoid a loop.
+  const isLoginWithError =
+    path.startsWith("/login") && request.nextUrl.searchParams.has("error");
+  if (user && ((path.startsWith("/login") && !isLoginWithError) || path.startsWith("/signup"))) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/dashboard";
     return NextResponse.redirect(redirectUrl);

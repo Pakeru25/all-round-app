@@ -1,5 +1,20 @@
 import { NextResponse } from "next/server";
+import { unstable_rethrow } from "next/navigation";
+import { formatAuthError, logAuthError } from "@/lib/auth/errors";
 import { createClient } from "@/lib/supabase/server";
+
+function safeNextPath(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) {
+    return "/dashboard";
+  }
+  return raw;
+}
+
+function loginErrorRedirect(origin: string, err: unknown): NextResponse {
+  return NextResponse.redirect(
+    `${origin}/login?error=${encodeURIComponent(formatAuthError(err))}`,
+  );
+}
 
 /**
  * Handles the link Supabase emails for confirmation / magic links by exchanging
@@ -8,17 +23,29 @@ import { createClient } from "@/lib/supabase/server";
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/dashboard";
+  const next = safeNextPath(searchParams.get("next"));
+
+  const oauthError = searchParams.get("error_description") ?? searchParams.get("error");
+  if (oauthError) {
+    logAuthError("callback.queryError", oauthError);
+    return loginErrorRedirect(origin, oauthError);
+  }
 
   if (code) {
-    const supabase = await createClient();
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
-    if (!error) {
-      return NextResponse.redirect(`${origin}${next}`);
+    try {
+      const supabase = await createClient();
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      if (!error) {
+        return NextResponse.redirect(`${origin}${next}`);
+      }
+      logAuthError("callback.exchangeCode", error);
+      return loginErrorRedirect(origin, error);
+    } catch (err) {
+      unstable_rethrow(err);
+      logAuthError("callback.unexpected", err);
+      return loginErrorRedirect(origin, err);
     }
   }
 
-  return NextResponse.redirect(
-    `${origin}/login?error=${encodeURIComponent("Could not sign you in. Try again.")}`,
-  );
+  return loginErrorRedirect(origin, "Confirmation link is invalid or incomplete. Please try again.");
 }
