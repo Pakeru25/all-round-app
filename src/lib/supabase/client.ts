@@ -1,4 +1,5 @@
 import { createBrowserClient } from "@supabase/ssr";
+import { requireSupabaseConfig } from "./env";
 
 /**
  * Browser-side Supabase client.
@@ -7,8 +8,6 @@ import { createBrowserClient } from "@supabase/ssr";
  * is safe to ship to the browser because Row-Level Security enforces access.
  */
 export function createClient() {
-  return createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  );
+  const { url, anonKey } = requireSupabaseConfig();
+  return createBrowserClient(url, anonKey);
 }

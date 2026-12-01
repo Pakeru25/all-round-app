@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
-import { getSessionContext } from "@/lib/auth/session";
+import { getSessionState, loginPathForState } from "@/lib/auth/session";
 
 export default async function Home() {
-  const ctx = await getSessionContext();
-  redirect(ctx ? "/dashboard" : "/login");
+  const state = await getSessionState();
+  redirect(state.status === "ok" ? "/dashboard" : loginPathForState(state));
 }

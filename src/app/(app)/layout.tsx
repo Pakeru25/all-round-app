@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { TopBar } from "@/components/shell/TopBar";
-import { getSessionContext } from "@/lib/auth/session";
+import { getSessionState, loginPathForState } from "@/lib/auth/session";
 import { getNavSections } from "@/lib/nav";
 import { createClient } from "@/lib/supabase/server";
 
@@ -11,12 +11,12 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const ctx = await getSessionContext();
+  const state = await getSessionState();
   // Defense in depth: the proxy already guards these routes, but never render
   // the shell without a confirmed profile.
-  if (!ctx) redirect("/login");
+  if (state.status !== "ok") redirect(loginPathForState(state));
 
-  const { profile, organization } = ctx;
+  const { profile, organization } = state.context;
 
   const supabase = await createClient();
   const { count } = await supabase
